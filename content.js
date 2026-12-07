@@ -8,6 +8,8 @@
 // @match        https://*.redd.it/*
 // @license      MIT
 // @grant        GM_xmlhttpRequest
+// @connect      i.redd.it
+// @connect      v.redd.it
 // ==/UserScript==
 
 (function () {
@@ -31,6 +33,19 @@
             return reddUrl;
         }
         return null;
+    };
+
+    const unwrapRedditMediaUrl = (value) => {
+        const url = new URL(value, location.href);
+        if (url.pathname !== "/media" || !["reddit.com", "www.reddit.com"].includes(url.hostname)) {
+            return value;
+        }
+
+        const mediaUrl = url.searchParams.get("url");
+        if (!mediaUrl) return value;
+
+        const unwrappedUrl = new URL(mediaUrl);
+        return unwrappedUrl.protocol === "https:" ? unwrappedUrl.href : value;
     };
 
     const sanitizeFilename = (str) => {
@@ -78,22 +93,24 @@
             const zoomableWrapper = container?.querySelector(".lightboxed-content zoomable-img img, .zoomable-img-wrapper zoomable-img img");
             if (zoomableWrapper?.src) {
                 log.info("Using zoomable high-res image:", zoomableWrapper.src);
-                return zoomableWrapper.src;
+                return unwrapRedditMediaUrl(zoomableWrapper.src);
             }
         }
 
         let reddUrl = null;
         const srcset = img.getAttribute("srcset");
         if (srcset) {
-            reddUrl = constructUrl(srcset.split(",")[0].trim().split(" ")[0], 'srcset');
+            const srcsetUrl = srcset.split(",")[0].trim().split(" ")[0];
+            reddUrl = constructUrl(unwrapRedditMediaUrl(srcsetUrl), 'srcset');
         }
+        const imageUrl = unwrapRedditMediaUrl(img.src);
         if (!reddUrl) {
-            reddUrl = constructUrl(img.src, 'src');
+            reddUrl = constructUrl(imageUrl, 'src');
         }
         if (reddUrl) return reddUrl;
         
-        log.info("Using original src:", img.src);
-        return img.src;
+        log.info("Using original src:", imageUrl);
+        return imageUrl;
     };
 
     const getExtensionFromUrl = (url, fallbackExt) => {
@@ -273,9 +290,16 @@
             if (gallery) {
                 count = mediaContainer.querySelectorAll("gallery-carousel ul li").length;
             }
-            if ((video && ((src?.includes("mp4") && !isGif) || src?.includes("m3u8"))) || count === 0) return;
 
-            const buttons = [createDownloadButton(postId, { count, type: isGif ? 'GIF' : 'Image' })];
+            const isDirectMp4 = /\.mp4(?:[?#]|$)/i.test(src || "");
+
+            // Keep GIF handling; skip regular videos unless they have a direct MP4 URL.
+            if ((video && !isGif && !isDirectMp4) || count === 0) return;
+
+            const buttons = [createDownloadButton(postId, {
+                count,
+                type: isGif ? 'GIF' : video ? 'Video' : 'Image'
+            })];
 
             const insertAfter = (targetElement) => { buttons.reverse().forEach(button => targetElement.insertAdjacentElement("afterend", button)) };
             const shareBtn = postContainer.querySelector('slot[name="share-button"]');
@@ -544,6 +568,12 @@
                     urls = [source?.src || srcUrl];
                     extension = '.mp4';
                 }
+            } else {
+                const mp4Url = source?.src || srcUrl;
+                if (mp4Url && /\.mp4(?:[?#]|$)/i.test(mp4Url)) {
+                    urls = [mp4Url];
+                    extension = '.mp4';
+                }
             }
         } else {
             let singleImg = null;
@@ -573,7 +603,7 @@
     const downloadQueue = async (urls, indexes, postTitle, fallbackExt, isLightbox, btn = null) => {
         const cleanTitle = sanitizeFilename(postTitle);
         const batchSize = 10, baseDelay = 10000, randomDelay = 2000, totalImages = urls.length;
-        let downloadedCount = 0;
+        let downloadedCount = 0, failedCount = 0;
 
         const updateButtonStatus = () => {
             if (btn?.updateText) {
@@ -595,7 +625,12 @@
                     filename = `${cleanTitle}_${downloadedCount + index + 1}${extension}`;
                 }
                 try {
-                    if ((url.includes('i.redd.it') || url.includes('i.imgur.com')) && typeof GM_xmlhttpRequest !== 'undefined') {
+                    if (
+                         (url.includes('i.redd.it') ||
+                            url.includes('i.imgur.com') ||
+                            url.includes('v.redd.it')) &&
+                            typeof GM_xmlhttpRequest !== 'undefined'
+                                ) {
                         return new Promise((resolve) => {
                             GM_xmlhttpRequest({
                                 method: 'GET',
@@ -613,9 +648,8 @@
                                     }
                                 },
                                 onerror: function () {
-                                    log.warn(`GM request failed, opening in new tab: ${filename}`);
-                                    window.open(url, '_blank');
-                                    resolve(true);
+                                    log.error(`GM request failed for ${filename}`);
+                                    resolve(false);
                                 }
                             });
                         });
@@ -631,9 +665,8 @@
                             return true;
                         } catch (fetchError) {
                             if (fetchError.message.includes('Failed to fetch') || fetchError.name === 'TypeError') {
-                                log.warn(`Fetch blocked (CSP), opening in new tab: ${url}`);
-                                window.open(url, '_blank');
-                                return true;
+                                log.error(`Fetch failed for ${filename}:`, fetchError);
+                                return false;
                             }
                             throw fetchError;
                         }
@@ -646,6 +679,7 @@
 
             const results = await Promise.all(promises);
             downloadedCount += results.filter(Boolean).length;
+            failedCount += results.filter(result => !result).length;
             updateButtonStatus();
 
             if (totalImages > 1) {
@@ -661,6 +695,17 @@
                 log.info(`Waiting ${Math.floor(delay / 1000)}s before next batch...`);
                 await new Promise(resolve => setTimeout(resolve, delay));
             }
+        }
+
+        if (failedCount > 0) {
+            const message = `Download failed (${failedCount}/${totalImages})`;
+            log.error(`Queue incomplete: "${postTitle}" (${downloadedCount}/${totalImages} files)`);
+            if (btn?.updateText) {
+                btn.updateText(message);
+            } else {
+                alert(message);
+            }
+            return;
         }
 
         if (btn?.updateText) {
