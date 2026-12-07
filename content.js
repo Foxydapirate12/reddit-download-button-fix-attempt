@@ -129,13 +129,39 @@
     let mediabunnyPromise = null;
     const loadMediabunny = () => {
         if (!mediabunnyPromise) {
-            mediabunnyPromise = import('https://cdn.jsdelivr.net/npm/mediabunny@1.53.1/dist/bundles/mediabunny.min.mjs')
+            mediabunnyPromise = import('https://cdn.jsdelivr.net/npm/mediabunny@1.66.5/dist/bundles/mediabunny.min.mjs')
                 .catch((error) => {
                     mediabunnyPromise = null;
                     throw error;
                 });
         }
         return mediabunnyPromise;
+    };
+
+    const createHlsFetcher = (hlsUrl) => {
+        const rootUrl = new URL(hlsUrl);
+        return (resource, init) => {
+            const resourceUrl = new URL(
+                resource instanceof Request ? resource.url : resource.toString(),
+                rootUrl
+            );
+            const isPlaylist = resourceUrl.pathname.toLowerCase().endsWith('.m3u8');
+            if (!isPlaylist && resourceUrl.origin === rootUrl.origin && !resourceUrl.search) {
+                resourceUrl.search = rootUrl.search;
+            }
+
+            const resolvedResource = resource instanceof Request
+                ? new Request(resourceUrl.href, resource)
+                : resourceUrl.href;
+            if (!isPlaylist) {
+                return fetch(resolvedResource, init);
+            }
+
+            const headers = new Headers(resolvedResource instanceof Request ? resolvedResource.headers : undefined);
+            new Headers(init?.headers).forEach((value, name) => headers.set(name, value));
+            headers.delete('Range');
+            return fetch(resolvedResource, { ...init, headers });
+        };
     };
 
     const downloadHlsVideo = async (hlsUrl, postTitle, btn) => {
@@ -148,9 +174,21 @@
             if (btn?.updateText) btn.updateText('Loading video support...');
 
             const mediabunny = await loadMediabunny();
+            const fetchHlsResource = createHlsFetcher(hlsUrl);
+            const playlistResponse = await fetchHlsResource(hlsUrl);
+            if (!playlistResponse.ok) {
+                throw new Error(`Could not fetch the HLS playlist (${playlistResponse.status}).`);
+            }
+            const playlistBuffer = await playlistResponse.arrayBuffer();
+            const playlistSource = new mediabunny.CustomPathedSource(
+                playlistResponse.url || hlsUrl,
+                request => request.isRoot
+                    ? new mediabunny.BufferSource(playlistBuffer)
+                    : new mediabunny.UrlSource(request.path, { fetchFn: fetchHlsResource })
+            );
             input = new mediabunny.Input({
-                source: new mediabunny.UrlSource(hlsUrl),
-                formats: [mediabunny.HLS],
+                source: playlistSource,
+                formats: [mediabunny.HLS, mediabunny.MP4],
             });
             const output = new mediabunny.Output({
                 format: new mediabunny.Mp4OutputFormat(),

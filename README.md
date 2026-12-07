@@ -17,7 +17,7 @@ The browser extension that I've always wanted for Reddit... download buttons for
 - Detects the highest resolution version of images for download
 
 >[!NOTE]
-> HLS video downloads are experimental and currently supported in the Tampermonkey userscript. Mediabunny v1.53.1 (MPL-2.0) is loaded on demand from jsDelivr; the packaged extension will need a bundled copy to support HLS.
+> HLS video downloads are experimental and currently supported in the Tampermonkey userscript. Mediabunny v1.66.5 (MPL-2.0) is loaded on demand from jsDelivr; the packaged extension will need a bundled copy to support HLS.
 
 ## Supported Browsers:
 
