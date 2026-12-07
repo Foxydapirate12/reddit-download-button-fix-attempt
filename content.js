@@ -10,6 +10,7 @@
 // @grant        GM_xmlhttpRequest
 // @connect      i.redd.it
 // @connect      v.redd.it
+// @connect      cdn.jsdelivr.net
 // ==/UserScript==
 
 (function () {
@@ -123,6 +124,80 @@
         
         const ext = url.match(/\.(gif|png|jpe?g)(?:\?|$)/i);
         return ext ? `.${ext[1].toLowerCase()}` : fallbackExt;
+    };
+
+    let mediabunnyPromise = null;
+    const loadMediabunny = () => {
+        if (!mediabunnyPromise) {
+            mediabunnyPromise = import('https://cdn.jsdelivr.net/npm/mediabunny@1.53.1/dist/bundles/mediabunny.min.mjs')
+                .catch((error) => {
+                    mediabunnyPromise = null;
+                    throw error;
+                });
+        }
+        return mediabunnyPromise;
+    };
+
+    const downloadHlsVideo = async (hlsUrl, postTitle, btn) => {
+        let input = null;
+        try {
+            if (typeof GM_xmlhttpRequest === 'undefined') {
+                throw new Error('HLS downloads currently require the Tampermonkey userscript.');
+            }
+
+            if (btn?.updateText) btn.updateText('Loading video support...');
+
+            const mediabunny = await loadMediabunny();
+            input = new mediabunny.Input({
+                source: new mediabunny.UrlSource(hlsUrl),
+                formats: [mediabunny.HLS],
+            });
+            const output = new mediabunny.Output({
+                format: new mediabunny.Mp4OutputFormat(),
+                target: new mediabunny.BufferTarget(),
+            });
+            const conversion = await mediabunny.Conversion.init({
+                input,
+                output,
+                tracks: 'primary',
+            });
+
+            if (!conversion.isValid) {
+                throw new Error('Mediabunny could not find compatible tracks in the HLS stream.');
+            }
+
+            const trackTypes = conversion.utilizedTracks.map(track => track.type);
+            if (!trackTypes.includes('video')) {
+                throw new Error('The HLS stream has no usable video track.');
+            }
+            if (!trackTypes.includes('audio')) {
+                log.warn('The HLS stream has no usable audio track; the saved video may be silent.');
+            }
+
+            conversion.onProgress = progress => {
+                if (btn?.updateText) {
+                    btn.updateText(`Processing video ${Math.round(progress * 100)}%...`);
+                }
+            };
+            await conversion.execute();
+
+            const buffer = output.target.buffer;
+            if (!buffer || buffer.byteLength === 0) {
+                throw new Error('Mediabunny produced an empty MP4.');
+            }
+
+            const filename = `${sanitizeFilename(postTitle) || 'reddit-video'}.mp4`;
+            await saveBlob(new Blob([buffer], { type: 'video/mp4' }), filename);
+            log.info(`Downloaded: ${filename}`);
+            if (btn?.updateText) btn.updateText('Downloaded', true);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            log.error('HLS video download failed:', error);
+            if (btn?.updateText) btn.updateText('Download failed');
+            alert(`Could not download video: ${message}`);
+        } finally {
+            input?.dispose();
+        }
     };
 
     const createDownloadButton = (postId, options) => {
@@ -292,9 +367,10 @@
             }
 
             const isDirectMp4 = /\.mp4(?:[?#]|$)/i.test(src || "");
+            const isHlsVideo = !gallery && /\.m3u8(?:[?#]|$)/i.test(src || "");
 
-            // Keep GIF handling; skip regular videos unless they have a direct MP4 URL.
-            if ((video && !isGif && !isDirectMp4) || count === 0) return;
+            // Keep GIF handling; allow regular videos only when a direct MP4 or HLS source is available.
+            if ((video && !isGif && !isDirectMp4 && !isHlsVideo) || count === 0) return;
 
             const buttons = [createDownloadButton(postId, {
                 count,
@@ -568,6 +644,9 @@
                     urls = [source?.src || srcUrl];
                     extension = '.mp4';
                 }
+            } else if (/\.m3u8(?:[?#]|$)/i.test(source?.src || srcUrl || "")) {
+                await downloadHlsVideo(source?.src || srcUrl, getFilenameBase(post || video), btn);
+                return;
             } else {
                 const mp4Url = source?.src || srcUrl;
                 if (mp4Url && /\.mp4(?:[?#]|$)/i.test(mp4Url)) {
@@ -720,7 +799,8 @@
 
     const saveBlob = async (blob, filename) => {
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
+        const objectUrl = URL.createObjectURL(blob);
+        a.href = objectUrl;
         a.download = filename;
         document.body.appendChild(a);
         a.addEventListener('click', (e) => {
@@ -728,7 +808,7 @@
         });
         a.click();
         document.body.removeChild(a);
-        URL.revokeObjectURL(a.href);
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     };
 
     const init = () => {

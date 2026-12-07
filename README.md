@@ -1,5 +1,3 @@
-<div align="center">
-
 # Reddit Download Buttons
 
 [![Greasy Fork Version](https://img.shields.io/greasyfork/v/501718?style=for-the-badge&logo=tampermonkey&logoColor=white&labelColor=4c4c4c&color=E92902&borderRadius=8)](https://greasyfork.org/en/scripts/501718-reddit-image-downloader) [![Greasy Fork Total](https://img.shields.io/greasyfork/dt/501718?style=for-the-badge&logo=docusign&logoColor=white&label=installs&labelColor=4c4c4c&color=E92902&borderRadius=8)](https://greasyfork.org/en/scripts/501718-reddit-image-downloader) [![Greasy Fork Daily](https://img.shields.io/greasyfork/dd/501718?style=for-the-badge&logo=addthis&logoColor=white&label=daily&labelColor=4c4c4c&color=E92902&borderRadius=8)](https://greasyfork.org/en/scripts/501718-reddit-image-downloader) [![MIT License](https://img.shields.io/badge/License-MIT-E92902.svg?style=for-the-badge&borderRadius=8)](https://opensource.org/licenses/MIT)
@@ -8,17 +6,16 @@ The browser extension that I've always wanted for Reddit... download buttons for
 
 ![Reddit Download Buttons Post](./img/post.png)
 
-</div>
-
 ## Features
 
 - Adds buttons to Reddit posts and inside galleries for easy one-click downloads
 - Supports downloading single images, entire image galleries, and GIFs
+- Experimental support for downloading standalone Reddit-hosted HLS video posts with audio
 - Works on both the Reddit feed and individual post pages
 - Detects the highest resolution version of images for download
 
->[!WARNING]
-> Currently the extension doesn't work on inline videos due to some `m3u8` thing I couldn't get to work. Please feel free to help with an [issue](https://github.com/956MB/reddit-download-button/issues) or [pull request](https://github.com/956MB/reddit-download-button/pulls).
+>[!NOTE]
+> HLS video downloads are experimental and currently supported in the Tampermonkey userscript. Mediabunny v1.53.1 (MPL-2.0) is loaded on demand from jsDelivr; the packaged extension will need a bundled copy to support HLS.
 
 ## Supported Browsers:
 
